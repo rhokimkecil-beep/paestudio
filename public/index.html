@@ -611,7 +611,6 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
     <button data-tab="premium" type="button"><svg class="ico mi"><use href="#i-crown"/></svg><span>Harga Key</span></button>
     <button data-tab="upload" data-lock type="button"><svg class="ico mi"><use href="#i-up"/></svg><span>Upload</span><svg class="ico lk"><use href="#i-lock"/></svg></button>
     <button data-tab="audio" data-lock type="button"><svg class="ico mi"><use href="#i-music"/></svg><span>Konverter Audio</span><svg class="ico lk"><use href="#i-lock"/></svg></button>
-    <button data-tab="youtube" data-lock type="button"><svg class="ico mi"><use href="#i-down"/></svg><span>YouTube → MP3</span><svg class="ico lk"><use href="#i-lock"/></svg></button>
     <button data-tab="bulk" data-lock type="button"><svg class="ico mi"><use href="#i-list"/></svg><span>ID Audio</span><svg class="ico lk"><use href="#i-lock"/></svg></button>
     <button data-tab="history" data-lock type="button"><svg class="ico mi"><use href="#i-clock"/></svg><span>Riwayat</span><svg class="ico lk"><use href="#i-lock"/></svg></button>
     <button data-tab="info" type="button"><svg class="ico mi"><use href="#i-file"/></svg><span>Info</span></button>
@@ -774,6 +773,11 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
             <input aria-label="User ID" id="owner" inputmode="numeric" placeholder="User ID" autocomplete="off"/>
           </div>
         </div>
+        <div class="field full">
+          <label for="universe"><svg class="ico"><use href="#i-box"/></svg>ID Pengalaman Virtual (opsional)</label>
+          <input autocomplete="off" id="universe" inputmode="numeric" placeholder="Universe ID, pisahkan dengan koma kalau lebih dari satu"/>
+          <div class="formnote">Audio yang sudah lolos moderasi otomatis dibagikan ke pengalaman ini. Pakai Universe ID (bukan Place ID): buka Creator Hub, pilih pengalamanmu, dan ambil angka di alamat <b>.../experiences/ANGKA/overview</b>. Kosongkan kalau mau audio otomatis dibuat public.</div>
+        </div>
       </div>
       <div class="pbtns" style="margin-top:14px">
         <button class="btn violet" id="rbSave" type="button">Simpan</button>
@@ -917,36 +921,6 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
     </section>
 
     
-</div>
-<div class="panel" data-panel="youtube" data-lock hidden>
-<!-- YouTube to MP3 -->
-    <section class="sheet" id="ytTool">
-      <div class="sheet-h">
-        <div class="step">Y</div>
-        <div>
-          <h2>YouTube → MP3</h2>
-          <p>Tempel tautan YouTube, hasilnya MP3 yang bisa diputar dan diunduh.</p>
-        </div>
-      </div>
-      <div class="field">
-        <label for="ytUrl"><svg class="ico"><use href="#i-music"/></svg>Tautan YouTube</label>
-        <input id="ytUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=..."/>
-        <div class="formnote" id="ytTitle" hidden></div>
-      </div>
-      <div class="aactions">
-        <button class="primary" id="ytGo" type="button">Konversi ke MP3</button>
-      </div>
-      <div class="formnote" id="ytMsg" aria-live="polite"></div>
-      <div class="alist" id="ytOut" hidden>
-        <div class="arow">
-          <div class="info"><strong id="ytName">audio</strong></div>
-          <audio controls id="ytPlayer" style="width:100%"></audio>
-          <div class="aactions"><a class="abtn" id="ytSave" download="audio.mp3">↓ Download MP3</a></div>
-        </div>
-      </div>
-      <div class="formnote">Gunakan hanya untuk konten milikmu atau yang berlisensi bebas. Kamu bertanggung jawab atas hak cipta file yang kamu konversi. Maks. sekitar 4 MB per file (± 4 menit di 128 kbps).</div>
-    </section>
-
 </div>
 <div class="panel" data-panel="bulk" data-lock hidden>
 <!-- ID library -->
@@ -1195,6 +1169,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                     const pb = document.createElement("span");
                     pb.className = "modb approved";
                     pb.textContent = "Public ✓";
+                    const ub = document.createElement("span");
+                    ub.className = "modb approved";
+                    ub.textContent = "Pengalaman ✓";
                     const ck = document.createElement("button");
                     ck.type = "button";
                     ck.className = "historybtn";
@@ -1207,9 +1184,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         if (r.error)
                             toast(false, "Gagal cek moderasi", r.error);
                         else {
-                            saveMod(item.assetId, r.state, r.public);
+                            saveMod(item.assetId, r.state, r.public, r.universes);
                             if (r.publicError)
-                                toast(false, "Set public gagal", r.publicError)
+                                toast(false, "Gagal membagikan aset", r.publicError)
                         }
                         ck.disabled = false;
                         ck.textContent = "Cek moderasi"
@@ -1219,7 +1196,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                     const acts = document.createElement("div");
                     acts.className = "hactions";
                     if (item.assetId)
-                        acts.append(mb, ...(item.pub ? [pb] : []), ck, cp, link);
+                        acts.append(mb, ...(item.pub ? [pb] : []), ...((item.uni && item.uni.length) ? [ub] : []), ck, cp, link);
                     else
                         acts.append(cp, link);
                     row.append(icon, body, acts);
@@ -1308,19 +1285,35 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                 rejected: "Ditolak moderasi",
                 unknown: "Status belum jelas"
             };
-            function wantPub(id) {
+            function uniIds() {
+                const v = ($("universe") && $("universe").value) || "";
+                return [...new Set(v.split(/[\s,;]+/).filter(x => /^\d{1,20}$/.test(x)))].slice(0, 10)
+            }
+            function grantPlan(id) {
                 const it = getHistory().find(x => String(x.assetId) === String(id));
-                return !!(it && it.type === "audio" && !it.pub)
+                if (!it || it.type !== "audio")
+                    return {};
+                const u = uniIds();
+                if (u.length)
+                    return {
+                        universeIds: u.filter(x => !(it.uni || []).includes(x))
+                    };
+                return it.pub ? {} : {
+                    makePublic: true
+                }
             }
             function pubNote(r, sep) {
                 if (!r)
                     return "";
                 sep = sep || "\n";
+                let t = "";
                 if (r.public)
-                    return sep + "Sudah public ✓";
+                    t += sep + "Sudah public ✓";
+                if (r.universes && r.universes.length)
+                    t += sep + "Ditambahkan ke pengalaman: " + r.universes.join(", ") + " ✓";
                 if (r.publicError)
-                    return sep + "Set public gagal: " + r.publicError;
-                return ""
+                    t += sep + r.publicError;
+                return t
             }
             async function fetchMod(id) {
                 const key = $("key").value.trim();
@@ -1338,7 +1331,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         body: JSON.stringify({
                             assetId: String(id),
                             apiKey: key,
-                            makePublic: wantPub(id)
+                            ...grantPlan(id)
                         })
                     });
                     const j = await r.json().catch( () => ({}));
@@ -1349,6 +1342,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                     return {
                         state: j.state,
                         public: j.public === true,
+                        universes: Array.isArray(j.universes) ? j.universes : [],
                         publicError: j.publicError || ""
                     }
                 } catch {
@@ -1357,13 +1351,15 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                     }
                 }
             }
-            function saveMod(id, state, pub) {
+            function saveMod(id, state, pub, uni) {
                 const items = getHistory();
                 items.forEach(x => {
                     if (String(x.assetId) === String(id)) {
                         x.mod = state;
                         if (pub)
-                            x.pub = true
+                            x.pub = true;
+                        if (uni && uni.length)
+                            x.uni = [...new Set([...(x.uni || []), ...uni])]
                     }
                 }
                 );
@@ -1381,7 +1377,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                             onState("error", r.error);
                         return
                     }
-                    saveMod(id, r.state, r.public);
+                    saveMod(id, r.state, r.public, r.universes);
                     if (onState)
                         onState(r.state, "", r);
                     if (r.state === "approved" || r.state === "rejected")
@@ -1403,7 +1399,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         $("tm").textContent = nm + "\nAsset ID: " + id + "\nCek moderasi gagal: " + r.error;
                         return
                     }
-                    saveMod(id, r.state, r.public);
+                    saveMod(id, r.state, r.public, r.universes);
                     if (r.state === "approved")
                         toast(true, "Lolos moderasi", nm + " sudah disetujui Roblox.\nAsset ID: " + id + pubNote(r), url);
                     else if (r.state === "rejected")
@@ -1828,16 +1824,22 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
             }
             $("rbSave").addEventListener("click", () => {
                 const key = $("key").value.trim()
-                  , owner = $("owner").value.trim();
+                  , owner = $("owner").value.trim()
+                  , universe = $("universe").value.trim();
                 if (!key || !/^\d{1,20}$/.test(owner)) {
                     rbMsg("Isi API key dan ID (angka saja) dulu.", true);
+                    return
+                }
+                if (universe && !/^\d{1,20}([\s,;]+\d{1,20})*$/.test(universe)) {
+                    rbMsg("ID Pengalaman Virtual harus angka saja, pisahkan dengan koma.", true);
                     return
                 }
                 try {
                     localStorage.setItem(KS, JSON.stringify({
                         key,
                         target: $("target").value,
-                        owner
+                        owner,
+                        universe
                     }));
                     rbMsg("Tersimpan. Sekarang form Upload dan Konverter Audio tidak perlu meminta API key lagi.")
                 } catch {
@@ -1852,6 +1854,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                 } catch {}
                 $("key").value = "";
                 $("owner").value = "";
+                $("universe").value = "";
                 $("target").value = "user";
                 $("target").dispatchEvent(new Event("change"));
                 rbMsg("Data Roblox dihapus dari browser ini.");
@@ -1869,7 +1872,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         $("target").dispatchEvent(new Event("change"))
                     }
                     if (sv.owner)
-                        $("owner").value = sv.owner
+                        $("owner").value = sv.owner;
+                    if (sv.universe)
+                        $("universe").value = sv.universe
                 }
             } catch {}
             credNote();
@@ -3415,7 +3420,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
 
 </script>
 <script>(function(){
-  var LOCK={upload:1,audio:1,youtube:1,bulk:1,history:1};
+  var LOCK={upload:1,audio:1,bulk:1,history:1};
   var panels=[].slice.call(document.querySelectorAll("[data-panel]"));
   var gate=document.getElementById("gatePanel");
   var cur="home";
@@ -3476,7 +3481,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
         amSeen[due[i].assetId].last=Date.now();
         var r=await fetchMod(due[i].assetId);
         if(r.error){amNote(true,"Gagal memperbarui status: "+r.error);return}
-        saveMod(due[i].assetId,r.state,r.public);
+        saveMod(due[i].assetId,r.state,r.public,r.universes);
       }
       var left=getHistory().filter(function(x){return x.assetId&&x.mod!=="approved"&&x.mod!=="rejected"}).length;
       amNote(left>0,left>0?left+" upload masih menunggu Roblox. Dicek ulang otomatis secara berkala.":"");
@@ -3503,54 +3508,6 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
     if(hit!==open){open=hit;document.documentElement.toggleAttribute("data-dt",hit)}
   }
   setInterval(tick,1000);
-})();
-</script>
-<script>(function(){
-  var g=function(i){return document.getElementById(i)};
-  var url=g("ytUrl"),go=g("ytGo"),msg=g("ytMsg"),ttl=g("ytTitle"),out=g("ytOut"),ply=g("ytPlayer"),sv=g("ytSave"),nm=g("ytName");
-  if(!url)return;
-  var blobUrl="",busy=false,lastTitleFor="",warmed=false;
-  var H={"Content-Type":"application/json","X-Requested-With":"paestudio"};
-  function say(t,bad){msg.textContent=t||"";msg.style.color=bad?"#ff8a8a":""}
-  function post(path,data){return fetch(path,{method:"POST",headers:H,body:JSON.stringify(data)})}
-  function clean(s){return String(s||"audio").replace(/[\\/:*?"<>|]+/g," ").replace(/\s+/g," ").trim().slice(0,80)||"audio"}
-  function valid(v){try{var u=new URL(v);return /^(www\.|m\.|music\.)?(youtube\.com|youtu\.be)$/i.test(u.hostname)}catch(e){return false}}
-  async function fetchTitle(){
-    var v=url.value.trim();
-    if(!valid(v)||v===lastTitleFor)return;
-    lastTitleFor=v;ttl.hidden=true;
-    try{
-      var r=await post("/api/youtube-title",{url:v}),d=await r.json().catch(function(){return{}});
-      if(r.ok&&d.ok&&d.title){ttl.textContent="Judul: "+d.title;ttl.hidden=false}
-    }catch(e){}
-  }
-  url.addEventListener("change",fetchTitle);
-  url.addEventListener("paste",function(){setTimeout(fetchTitle,50)});
-  url.addEventListener("focus",function(){ /* bangunkan converter sekali saja */
-    if(warmed)return;warmed=true;post("/api/youtube-download",{warm:true}).catch(function(){});
-  });
-  go.addEventListener("click",async function(){
-    if(busy)return;
-    var v=url.value.trim();
-    if(!valid(v)){say("Masukkan tautan YouTube yang valid.",true);return}
-    busy=true;go.disabled=true;out.hidden=true;say("Mengonversi… ini bisa memakan waktu sampai 1 menit.");
-    try{
-      var r=await post("/api/youtube-download",{url:v});
-      if(!r.ok){
-        var d=await r.json().catch(function(){return{}});
-        say((d&&d.message)||("Konversi gagal (status "+r.status+")."),true);return;
-      }
-      var title="audio";
-      try{title=decodeURIComponent(r.headers.get("x-audio-title")||"")||title}catch(e){title=r.headers.get("x-audio-title")||title}
-      if(title==="audio"&&!ttl.hidden)title=ttl.textContent.replace(/^Judul:\s*/,"");
-      var blob=await r.blob();
-      if(blobUrl)URL.revokeObjectURL(blobUrl);
-      blobUrl=URL.createObjectURL(new Blob([blob],{type:"audio/mpeg"}));
-      ply.src=blobUrl;sv.href=blobUrl;sv.download=clean(title)+".mp3";nm.textContent=title;
-      out.hidden=false;say("Selesai. "+(blob.size/1048576).toFixed(2)+" MB");
-    }catch(e){say("Koneksi bermasalah, coba lagi.",true)}
-    finally{busy=false;go.disabled=false}
-  });
 })();
 </script>
 <script>
