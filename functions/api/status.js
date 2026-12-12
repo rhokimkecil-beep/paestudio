@@ -1,8 +1,10 @@
-// POST /api/status  {assetId, apiKey, makePublic?}
-//   -> { ok, state: "reviewing" | "approved" | "rejected" | "unknown", public?, publicError? }
+// POST /api/status  {assetId, apiKey, makePublic?, universeIds?}
+//   -> { ok, state: "reviewing" | "approved" | "rejected" | "unknown", public?, universes?, publicError? }
 // Membaca status moderasi aset dari Roblox Open Cloud. API key tidak disimpan atau dicatat.
-// Kalau makePublic = true dan state = approved, aset otomatis diberi permission public
-// (Asset Permissions API: subjectType "All", action "Use"). Butuh scope asset-permissions:write di API key.
+// Setelah approved, aset otomatis diberi permission lewat Asset Permissions API (butuh scope asset-permissions:write):
+//   - universeIds: [..] -> ditambahkan ke pengalaman virtual itu (subjectType "Universe"), hasil: universes: [id yang berhasil]
+//   - makePublic: true  -> dibuat public (subjectType "All"), hasil: public: true/false
+// Kalau universeIds diisi, makePublic diabaikan. Kegagalan dilaporkan lewat publicError.
 import auth from "../_lib/auth.js";
 import { createStore } from "../_lib/store.js";
 import { createUsers } from "../_lib/users.js";
@@ -29,15 +31,16 @@ async function getAsset(id, apiKey, withMask) {
   return { r, j };
 }
 
-// Beri permission public (semua experience boleh memakai aset ini).
-async function grantPublic(assetId, apiKey) {
+// Beri permission ke satu subjek: public ("All") atau pengalaman virtual ("Universe").
+async function grant(assetId, apiKey, subjectType, subjectId) {
+  const forUniverse = subjectType === "Universe";
   try {
     const r = await fetch(`${PERM_API}/assets/permissions`, {
       method: "PATCH",
       headers: { "x-api-key": apiKey, "content-type": "application/json" },
       body: JSON.stringify({
-        subjectType: "All",
-        subjectId: "",
+        subjectType,
+        subjectId: forUniverse ? String(subjectId) : "",
         action: "Use",
         requests: [{ assetId: Number(assetId) }],
       }),
@@ -46,25 +49,39 @@ async function grantPublic(assetId, apiKey) {
     let j = {};
     try { j = await r.json(); } catch {}
     if (r.ok) return { ok: true };
-    console.error("grant public gagal:", r.status, JSON.stringify(j).slice(0, 200));
+    console.error("grant gagal:", subjectType, r.status, JSON.stringify(j).slice(0, 200));
     if (r.status === 401 || r.status === 403) {
       return {
         ok: false,
         message:
-          "API key belum punya izin Asset Permissions (asset-permissions:write), atau aset ini bukan milik pemilik key.",
+          "API key belum punya izin Asset Permissions (asset-permissions:write), atau aset" +
+          (forUniverse ? " / pengalaman itu" : " ini") + " bukan milik pemilik key.",
       };
     }
     return { ok: false, message: (j && (j.message || j.error)) || `Roblox merespons status ${r.status}` };
   } catch (e) {
-    console.error("grant public error:", e && e.message);
-    return { ok: false, message: "Gagal menghubungi Roblox untuk set public" };
+    console.error("grant error:", e && e.message);
+    return { ok: false, message: "Gagal menghubungi Roblox" };
   }
 }
 
-// Tambahkan hasil set-public ke respons kalau diminta dan aset sudah approved.
+// Setelah approved: tambahkan ke pengalaman virtual (universeIds) atau set public (makePublic).
 async function withPublic(out, body, assetId, apiKey) {
-  if (out.state === "approved" && body.makePublic) {
-    const g = await grantPublic(assetId, apiKey);
+  if (out.state !== "approved") return out;
+
+  const ids = [...new Set((Array.isArray(body.universeIds) ? body.universeIds : [])
+    .map((x) => String(x).trim()).filter((x) => /^\d{1,20}$/.test(x)))].slice(0, 10);
+
+  if (ids.length) {
+    const okIds = [], errs = [];
+    for (const id of ids) {
+      const g = await grant(assetId, apiKey, "Universe", id);
+      if (g.ok) okIds.push(id); else errs.push(`${id}: ${g.message}`);
+    }
+    out.universes = okIds;
+    if (errs.length) out.publicError = "Gagal menambahkan ke pengalaman " + errs.join(" | ");
+  } else if (body.makePublic) {
+    const g = await grant(assetId, apiKey, "All");
     out.public = g.ok;
     if (!g.ok) out.publicError = g.message;
   }
