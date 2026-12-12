@@ -1192,6 +1192,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                     const mb = document.createElement("span");
                     mb.className = "modb " + (item.mod || "");
                     mb.textContent = MODL[item.mod] || "Moderasi: belum dicek";
+                    const pb = document.createElement("span");
+                    pb.className = "modb approved";
+                    pb.textContent = "Public ✓";
                     const ck = document.createElement("button");
                     ck.type = "button";
                     ck.className = "historybtn";
@@ -1203,8 +1206,11 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         const r = await fetchMod(item.assetId);
                         if (r.error)
                             toast(false, "Gagal cek moderasi", r.error);
-                        else
-                            saveMod(item.assetId, r.state);
+                        else {
+                            saveMod(item.assetId, r.state, r.public);
+                            if (r.publicError)
+                                toast(false, "Set public gagal", r.publicError)
+                        }
                         ck.disabled = false;
                         ck.textContent = "Cek moderasi"
                     }
@@ -1213,7 +1219,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                     const acts = document.createElement("div");
                     acts.className = "hactions";
                     if (item.assetId)
-                        acts.append(mb, ck, cp, link);
+                        acts.append(mb, ...(item.pub ? [pb] : []), ck, cp, link);
                     else
                         acts.append(cp, link);
                     row.append(icon, body, acts);
@@ -1302,6 +1308,20 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                 rejected: "Ditolak moderasi",
                 unknown: "Status belum jelas"
             };
+            function wantPub(id) {
+                const it = getHistory().find(x => String(x.assetId) === String(id));
+                return !!(it && it.type === "audio" && !it.pub)
+            }
+            function pubNote(r, sep) {
+                if (!r)
+                    return "";
+                sep = sep || "\n";
+                if (r.public)
+                    return sep + "Sudah public ✓";
+                if (r.publicError)
+                    return sep + "Set public gagal: " + r.publicError;
+                return ""
+            }
             async function fetchMod(id) {
                 const key = $("key").value.trim();
                 if (!key)
@@ -1317,7 +1337,8 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         },
                         body: JSON.stringify({
                             assetId: String(id),
-                            apiKey: key
+                            apiKey: key,
+                            makePublic: wantPub(id)
                         })
                     });
                     const j = await r.json().catch( () => ({}));
@@ -1326,7 +1347,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                             error: j.error || "Gagal (" + r.status + ")"
                         };
                     return {
-                        state: j.state
+                        state: j.state,
+                        public: j.public === true,
+                        publicError: j.publicError || ""
                     }
                 } catch {
                     return {
@@ -1334,11 +1357,14 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                     }
                 }
             }
-            function saveMod(id, state) {
+            function saveMod(id, state, pub) {
                 const items = getHistory();
                 items.forEach(x => {
-                    if (String(x.assetId) === String(id))
-                        x.mod = state
+                    if (String(x.assetId) === String(id)) {
+                        x.mod = state;
+                        if (pub)
+                            x.pub = true
+                    }
                 }
                 );
                 try {
@@ -1355,9 +1381,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                             onState("error", r.error);
                         return
                     }
-                    saveMod(id, r.state);
+                    saveMod(id, r.state, r.public);
                     if (onState)
-                        onState(r.state);
+                        onState(r.state, "", r);
                     if (r.state === "approved" || r.state === "rejected")
                         return
                 }
@@ -1377,9 +1403,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         $("tm").textContent = nm + "\nAsset ID: " + id + "\nCek moderasi gagal: " + r.error;
                         return
                     }
-                    saveMod(id, r.state);
+                    saveMod(id, r.state, r.public);
                     if (r.state === "approved")
-                        toast(true, "Lolos moderasi", nm + " sudah disetujui Roblox.\nAsset ID: " + id, url);
+                        toast(true, "Lolos moderasi", nm + " sudah disetujui Roblox.\nAsset ID: " + id + pubNote(r), url);
                     else if (r.state === "rejected")
                         toast(false, "Ditolak moderasi", nm + " ditolak Roblox.");
                     else
@@ -1512,9 +1538,9 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                         toast(true, "Upload berhasil", `${j.name || $("name").value}\nAsset ID: ${j.assetId}\nMemantau moderasi Roblox…`, j.url);
                         const nm0 = j.name || $("name").value;
                         modUI(j.assetId, nm0, j.url);
-                        watchMod(j.assetId, (st, err) => {
+                        watchMod(j.assetId, (st, err, rr) => {
                             if (st === "approved")
-                                toast(true, "Lolos moderasi", nm0 + " sudah disetujui Roblox.\nAsset ID: " + j.assetId, j.url);
+                                toast(true, "Lolos moderasi", nm0 + " sudah disetujui Roblox.\nAsset ID: " + j.assetId + pubNote(rr), j.url);
                             else if (st === "rejected")
                                 toast(false, "Ditolak moderasi", nm0 + " ditolak Roblox. Roblox yang memutuskan, jadi pastikan audio/gambar milikmu atau berlisensi bebas lalu unggah ulang versi yang berbeda.");
                             else if (st === "error")
@@ -2761,11 +2787,11 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
                                 time: Date.now(),
                                 mod: "reviewing"
                             });
-                            watchMod(j.assetId, (st, err) => {
+                            watchMod(j.assetId, (st, err, rr) => {
                                 if (st === "error")
                                     it.msg = "Terunggah · Asset ID " + j.assetId + " · cek moderasi gagal: " + err;
                                 else
-                                    it.msg = "Terunggah · Asset ID " + j.assetId + " · " + (MODL[st] || "").toLowerCase();
+                                    it.msg = "Terunggah · Asset ID " + j.assetId + " · " + (MODL[st] || "").toLowerCase() + pubNote(rr, " · ");
                                 it.state = st === "rejected" ? "err" : "up";
                                 refreshRow(it)
                             }
@@ -3450,7 +3476,7 @@ body.menu-open .drawer{transform:none;visibility:visible;transition:transform .2
         amSeen[due[i].assetId].last=Date.now();
         var r=await fetchMod(due[i].assetId);
         if(r.error){amNote(true,"Gagal memperbarui status: "+r.error);return}
-        saveMod(due[i].assetId,r.state);
+        saveMod(due[i].assetId,r.state,r.public);
       }
       var left=getHistory().filter(function(x){return x.assetId&&x.mod!=="approved"&&x.mod!=="rejected"}).length;
       amNote(left>0,left>0?left+" upload masih menunggu Roblox. Dicek ulang otomatis secara berkala.":"");
